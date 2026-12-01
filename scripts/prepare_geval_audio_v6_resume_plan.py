@@ -37,7 +37,10 @@ def main() -> None:
     for task in source_plan.get("tasks", []):
         for worker in task.get("workers", []):
             status = inspect_worker(worker, output_eval_root)
-            if status["top_rows"] == worker.get("row_count"):
+            # A top-level manifest can contain every input row even when the
+            # dedicated criterion backend still has pending/failed judgments.
+            # Only complete backend scores make a worker skippable.
+            if status["complete_rows"] == worker.get("row_count"):
                 skipped_complete.append({**worker, **status})
                 continue
             item = dict(worker)
@@ -87,8 +90,13 @@ def parse_args() -> argparse.Namespace:
 
 def inspect_worker(worker: dict[str, Any], output_root: Path) -> dict[str, Any]:
     parent = metric_output_parent(worker, output_root)
-    eval_dirs = sorted([path for path in parent.iterdir() if path.is_dir()]) if parent.exists() else []
-    eval_dir = eval_dirs[-1] if eval_dirs else None
+    requested_eval_run_id = worker.get("eval_run_id")
+    if isinstance(requested_eval_run_id, str) and requested_eval_run_id:
+        candidate = parent / requested_eval_run_id
+        eval_dir = candidate if candidate.is_dir() else None
+    else:
+        eval_dirs = sorted([path for path in parent.iterdir() if path.is_dir()]) if parent.exists() else []
+        eval_dir = eval_dirs[-1] if eval_dirs else None
     manifest = eval_dir / "manifest.jsonl" if eval_dir else None
     top_rows = count_jsonl(manifest)
     backend = eval_dir / "artifacts" / "dedicated-script" / worker["metric"] if eval_dir else None

@@ -17,13 +17,13 @@ if str(REPO_ROOT) not in sys.path:
 from project_paths import root_path
 from scripts.build_dataset_pair_eval_manifest import _manifest_row
 
-DEFAULT_CASCADED_A2S = Path(
-    "/scratch/l/lovenya/salm_migration_clean/results/cascaded/stages/t2s/"
-    "cosyvoice3/from-t2t/llama3_3_70b_instruct/ttas/test/20260618_1211/manifest.jsonl"
+DEFAULT_CASCADED_A2S = (
+    root_path("results_root")
+    / "cascaded/stages/t2s/cosyvoice3/from-t2t/llama3_3_70b_instruct/ttas/test/20260618_1211/manifest.jsonl"
 )
-DEFAULT_CASCADED_S2A = Path(
-    "/scratch/l/lovenya/salm_migration_clean/results/cascaded/stages/t2a/"
-    "audio_omni/from-t2t/llama3_3_70b_instruct/ttas/test/20260618_1211/manifest.jsonl"
+DEFAULT_CASCADED_S2A = (
+    root_path("results_root")
+    / "cascaded/stages/t2a/audio_omni/from-t2t/llama3_3_70b_instruct/ttas/test/20260618_1211/manifest.jsonl"
 )
 METRIC = "geval_audio_plausibility"
 MODEL = "cascaded"
@@ -44,35 +44,36 @@ def main() -> None:
     dataset_config = read_json(args.dataset_config)
     dataset_root = Path(dataset_config["dataset_root"])
 
-    for split in args.dataset_splits:
-        source_rows = list(iter_jsonl(split_path(dataset_config, split)))
-        for direction, stage in (("a2s", "t2s"), ("s2a", "t2a")):
-            rows = [
-                _manifest_row(
-                    source=row,
-                    ordinal=index,
-                    dataset_root=dataset_root,
-                    stage=stage,
-                    direction=direction,
-                    skip_missing=False,
+    if args.include_dataset:
+        for split in args.dataset_splits:
+            source_rows = list(iter_jsonl(split_path(dataset_config, split)))
+            for direction, stage in (("a2s", "t2s"), ("s2a", "t2a")):
+                rows = [
+                    _manifest_row(
+                        source=row,
+                        ordinal=index,
+                        dataset_root=dataset_root,
+                        stage=stage,
+                        direction=direction,
+                        skip_missing=False,
+                    )
+                    for index, row in enumerate(source_rows)
+                ]
+                collections.append(
+                    write_shards(
+                        run_root=run_root,
+                        run_group=run_group,
+                        source_scope="dataset",
+                        split=split,
+                        direction=direction,
+                        stage=stage,
+                        rows=[row for row in rows if row is not None],
+                        shard_size=args.dataset_shard_size,
+                        workers=workers,
+                        inspect_samples_by_id=None,
+                        source_manifest=str(split_path(dataset_config, split)),
+                    )
                 )
-                for index, row in enumerate(source_rows)
-            ]
-            collections.append(
-                write_shards(
-                    run_root=run_root,
-                    run_group=run_group,
-                    source_scope="dataset",
-                    split=split,
-                    direction=direction,
-                    stage=stage,
-                    rows=[row for row in rows if row is not None],
-                    shard_size=args.dataset_shard_size,
-                    workers=workers,
-                    inspect_samples_by_id=None,
-                    source_manifest=str(split_path(dataset_config, split)),
-                )
-            )
 
     if args.include_cascaded_test:
         for direction, stage, manifest in (
@@ -93,6 +94,8 @@ def main() -> None:
                     workers=workers,
                     inspect_samples_by_id=inspect_samples_by_id(manifest.with_name("inspect.json")),
                     source_manifest=str(manifest),
+                    evaluated_run_id=manifest.parent.name,
+                    eval_run_id_prefix=f"{run_group}_{direction}",
                 )
             )
 
@@ -144,6 +147,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--dataset-config", type=Path, default=Path("configs/ttas_dataset.json"))
     parser.add_argument("--dataset-splits", nargs="+", default=["train", "test", "val"], choices=["train", "val", "test"])
+    parser.add_argument("--include-dataset", action="store_true", default=True)
+    parser.add_argument("--no-dataset", action="store_false", dest="include_dataset")
     parser.add_argument("--include-cascaded-test", action="store_true", default=True)
     parser.add_argument("--no-cascaded-test", action="store_false", dest="include_cascaded_test")
     parser.add_argument("--cascaded-a2s-manifest", type=Path, default=DEFAULT_CASCADED_A2S)
@@ -184,6 +189,8 @@ def write_shards(
     workers: list[dict[str, Any]],
     inspect_samples_by_id: dict[str, dict[str, Any]] | None,
     source_manifest: str,
+    evaluated_run_id: str | None = None,
+    eval_run_id_prefix: str | None = None,
 ) -> dict[str, Any]:
     if shard_size <= 0:
         raise ValueError("shard_size must be positive")
@@ -207,25 +214,26 @@ def write_shards(
                 else:
                     shard_samples.append(sample)
             write_json(shard_dir / "inspect.json", {"samples": shard_samples})
-        workers.append(
-            {
-                "worker_index": len(workers),
-                "label": f"{source_scope}_{split}_{direction}_shard_{shard_index:03d}",
-                "run_group": run_group,
-                "source_scope": source_scope,
-                "split": split,
-                "direction": direction,
-                "stage": stage,
-                "model": MODEL,
-                "dataset": DATASET,
-                "metric": METRIC,
-                "shard_index": shard_index,
-                "shard_start": start,
-                "row_count": len(shard_rows),
-                "manifest": str(manifest_path),
-                "evaluated_run_id": f"{run_group}_{source_scope}_{split}_{direction}_shard_{shard_index:03d}",
-            }
-        )
+        worker = {
+            "worker_index": len(workers),
+            "label": f"{source_scope}_{split}_{direction}_shard_{shard_index:03d}",
+            "run_group": run_group,
+            "source_scope": source_scope,
+            "split": split,
+            "direction": direction,
+            "stage": stage,
+            "model": MODEL,
+            "dataset": DATASET,
+            "metric": METRIC,
+            "shard_index": shard_index,
+            "shard_start": start,
+            "row_count": len(shard_rows),
+            "manifest": str(manifest_path),
+            "evaluated_run_id": evaluated_run_id or f"{run_group}_{source_scope}_{split}_{direction}_shard_{shard_index:03d}",
+        }
+        if eval_run_id_prefix:
+            worker["eval_run_id"] = f"{eval_run_id_prefix}_shard_{shard_index:03d}"
+        workers.append(worker)
     if missing_inspect:
         raise RuntimeError(f"missing {missing_inspect} inspect samples for {source_scope}/{split}/{direction}")
     return {
