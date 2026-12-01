@@ -15,6 +15,9 @@
     "cascaded": {
       "tasks": ["T2A", "T2S", "A2T", "S2T", "T2T", "S2A", "A2S"]
     },
+    "dataset_pair": {
+      "tasks": ["A2T", "S2T", "T2A", "T2S"]
+    },
     "template": {
       "tasks": ["T2T"]
     },
@@ -23,6 +26,9 @@
     },
     "llama3_3_70b_instruct": {
       "tasks": ["T2T"]
+    },
+    "salm_e2e": {
+      "tasks": ["S2A", "T2A", "A2S"]
     }
   }
 }

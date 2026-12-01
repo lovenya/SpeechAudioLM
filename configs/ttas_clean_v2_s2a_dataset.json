@@ -1,0 +1,10 @@
+{
+  "dataset": "ttas",
+  "dataset_version": "geval_audio_v6_clean_v2_s2a",
+  "dataset_root": "{dataset:ttas}",
+  "splits": {
+    "train": "data/manifests/clean_v2/s2a/ttas_train.jsonl",
+    "val": "data/manifests/clean_v2/s2a/ttas_val.jsonl",
+    "test": "data/manifests/clean_v2/s2a/ttas_test.jsonl"
+  }
+}

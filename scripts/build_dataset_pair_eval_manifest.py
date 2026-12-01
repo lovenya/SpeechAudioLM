@@ -23,7 +23,7 @@ from project_paths import root_path
 
 
 DIRECTIONS = {"a2s", "s2a"}
-STAGES = {"t2t", "t2s", "t2a"}
+STAGES = {"t2t", "a2t", "s2t", "t2s", "t2a"}
 
 
 def main() -> None:
@@ -146,6 +146,34 @@ def _manifest_row(
                     ],
                 },
             }
+        if stage == "a2t":
+            if direction != "a2s":
+                raise ValueError("--stage a2t requires --direction a2s")
+            _required_file(source, dataset_root, "audio_file")
+            return _text_output_row(
+                sample=sample,
+                ordinal=ordinal,
+                task="A2T",
+                stage=stage,
+                direction=direction,
+                input_text=_required_text(source, "audio_cap"),
+                candidate_text=_required_text(source, "audio_cap"),
+                source=source_copy,
+            )
+        if stage == "s2t":
+            if direction != "s2a":
+                raise ValueError("--stage s2t requires --direction s2a")
+            _required_file(source, dataset_root, "speech_file")
+            return _text_output_row(
+                sample=sample,
+                ordinal=ordinal,
+                task="S2T",
+                stage=stage,
+                direction=direction,
+                input_text=_required_text(source, "speech_text"),
+                candidate_text=_required_text(source, "speech_text"),
+                source=source_copy,
+            )
         if stage == "t2s":
             if direction != "a2s":
                 raise ValueError("--stage t2s requires --direction a2s")
@@ -182,6 +210,37 @@ def _manifest_row(
         if skip_missing:
             return None
         raise
+
+
+def _text_output_row(
+    *,
+    sample: str,
+    ordinal: int,
+    task: str,
+    stage: str,
+    direction: str,
+    input_text: str,
+    candidate_text: str,
+    source: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "row_index": ordinal,
+        "sample_id": sample,
+        "task": task,
+        "stage": stage,
+        "direction": _long_direction(direction),
+        "status": "success",
+        "input_text": input_text,
+        "prompt": input_text,
+        "candidate_text": candidate_text,
+        "generated_text": candidate_text,
+        "source": source,
+        "model_extra": {
+            "mode": _mode(direction),
+            "dataset_pair_eval": True,
+            "output_source": "paired_dataset_text",
+        },
+    }
 
 
 def _text_pair(source: dict[str, Any], direction: str) -> tuple[str, str]:

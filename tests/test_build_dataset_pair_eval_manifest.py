@@ -12,6 +12,66 @@ from scripts.build_dataset_pair_eval_manifest import _manifest_row
 
 
 class BuildDatasetPairEvalManifestTest(unittest.TestCase):
+    def test_a2t_manifest_uses_paired_audio_caption_as_generated_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dataset_root = root / "dataset"
+            (dataset_root / "audio").mkdir(parents=True)
+            audio = dataset_root / "audio" / "sample.wav"
+            audio.write_bytes(b"RIFF....WAVE")
+            source = {
+                "audio_file": "audio/sample.wav",
+                "speech_file": "speech/sample.wav",
+                "audio_cap": "A motorcycle engine is idling",
+                "speech_text": "Need to adjust these mirrors before hitting the road.",
+            }
+            row = _manifest_row(
+                source=source,
+                ordinal=7,
+                dataset_root=dataset_root,
+                stage="a2t",
+                direction="a2s",
+                skip_missing=False,
+            )
+        assert row is not None
+        self.assertEqual(row["task"], "A2T")
+        self.assertEqual(row["stage"], "a2t")
+        self.assertEqual(row["direction"], "audio_to_speech")
+        self.assertEqual(row["input_text"], source["audio_cap"])
+        self.assertEqual(row["generated_text"], source["audio_cap"])
+        self.assertEqual(row["candidate_text"], source["audio_cap"])
+        self.assertEqual(row["model_extra"]["output_source"], "paired_dataset_text")
+
+    def test_s2t_manifest_uses_paired_speech_transcript_as_generated_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dataset_root = root / "dataset"
+            (dataset_root / "speech").mkdir(parents=True)
+            speech = dataset_root / "speech" / "sample.wav"
+            speech.write_bytes(b"RIFF....WAVE")
+            source = {
+                "audio_file": "audio/sample.wav",
+                "speech_file": "speech/sample.wav",
+                "audio_cap": "Rain falls on pavement",
+                "speech_text": "Grab your umbrella before you leave.",
+            }
+            row = _manifest_row(
+                source=source,
+                ordinal=11,
+                dataset_root=dataset_root,
+                stage="s2t",
+                direction="s2a",
+                skip_missing=False,
+            )
+        assert row is not None
+        self.assertEqual(row["task"], "S2T")
+        self.assertEqual(row["stage"], "s2t")
+        self.assertEqual(row["direction"], "speech_to_audio")
+        self.assertEqual(row["input_text"], source["speech_text"])
+        self.assertEqual(row["generated_text"], source["speech_text"])
+        self.assertEqual(row["candidate_text"], source["speech_text"])
+        self.assertEqual(row["model_extra"]["output_source"], "paired_dataset_text")
+
     def test_text_a2s_manifest_feeds_geval_text_pair_builder(self) -> None:
         source = {
             "audio_file": "audio/sample.wav",
