@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import math
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from evaluation.metrics.registry import MetricSpec
@@ -40,14 +42,21 @@ def _whisper_payload() -> dict:
 
 
 def _utmos_payload(**config: object) -> dict:
+    root = Path(tempfile.mkdtemp(prefix="utmos_worker_test_"))
+    generated = root / "generated"
+    generated.mkdir()
+    (generated / "a.wav").write_bytes(b"a")
+    (generated / "b.wav").write_bytes(b"b")
     return {
+        "backend": "utmosv2",
         "metrics": ["utmos"],
         "metric_configs": {"utmos": config},
         "cache_dir": "/cache",
         "device": "cuda:0",
+        "work_dir": str(root / "work"),
         "rows": [
-            {"row_index": 3, "output_file": "/generated/a.wav"},
-            {"row_index": 7, "output_file": "/generated/b.wav"},
+            {"row_index": 3, "sample_id": "a", "output_file": str(generated / "a.wav")},
+            {"row_index": 7, "sample_id": "b", "output_file": str(generated / "b.wav")},
         ],
     }
 
@@ -128,7 +137,10 @@ class SpeechMetricWorkerIntegrationTest(unittest.TestCase):
 
     def test_utmos_enforces_official_factory_and_prediction_contract(self) -> None:
         model = Mock()
-        model.predict.side_effect = [3.5, 4.5]
+        model.predict.side_effect = lambda **kwargs: [
+            {"file_path": str(path), "predicted_mos": score}
+            for path, score in zip(sorted(Path(kwargs["input_dir"]).glob("*.wav")), (3.5, 4.5))
+        ]
         utmosv2 = types.ModuleType("utmosv2")
         utmosv2.create_model = Mock(return_value=model)
 
@@ -143,12 +155,14 @@ class SpeechMetricWorkerIntegrationTest(unittest.TestCase):
             seed=42,
             device="cuda:0",
         )
-        for call in model.predict.call_args_list:
-            self.assertEqual(call.kwargs["predict_dataset"], "sarulab")
-            self.assertEqual(call.kwargs["num_repetitions"], 5)
-            self.assertFalse(call.kwargs["remove_silent_section"])
-            self.assertEqual(call.kwargs["num_workers"], 2)
-            self.assertEqual(call.kwargs["batch_size"], 4)
+        model.predict.assert_called_once()
+        call = model.predict.call_args
+        self.assertIn("input_dir", call.kwargs)
+        self.assertEqual(call.kwargs["predict_dataset"], "sarulab")
+        self.assertEqual(call.kwargs["num_repetitions"], 5)
+        self.assertFalse(call.kwargs["remove_silent_section"])
+        self.assertEqual(call.kwargs["num_workers"], 2)
+        self.assertEqual(call.kwargs["batch_size"], 4)
         self.assertEqual(result["sample_metrics"], {"3": {"utmos": 3.5}, "7": {"utmos": 4.5}})
         self.assertEqual(result["corpus_metrics"]["utmos"]["mean"], 4.0)
         self.assertEqual(result["corpus_metrics"]["utmos"]["passed_count"], 2)
@@ -158,6 +172,7 @@ class SpeechMetricWorkerIntegrationTest(unittest.TestCase):
         self.assertEqual(policy["num_repetitions"], 5)
         self.assertEqual(policy["predict_dataset"], "sarulab")
         self.assertEqual(policy["completed_sample_count"], 2)
+        self.assertEqual(policy["execution_mode"], "staged_directory_batch")
 
     def test_utmos_rejects_policy_deviation_and_nonfinite_score(self) -> None:
         utmosv2 = types.ModuleType("utmosv2")
@@ -168,7 +183,10 @@ class SpeechMetricWorkerIntegrationTest(unittest.TestCase):
         utmosv2.create_model.assert_not_called()
 
         model = Mock()
-        model.predict.side_effect = [4.0, math.nan]
+        model.predict.side_effect = lambda **kwargs: [
+            {"file_path": str(path), "predicted_mos": score}
+            for path, score in zip(sorted(Path(kwargs["input_dir"]).glob("*.wav")), (4.0, math.nan))
+        ]
         utmosv2.create_model.return_value = model
         with patch.dict(sys.modules, {"utmosv2": utmosv2}):
             result = run_utmosv2(_utmos_payload())
@@ -178,6 +196,23 @@ class SpeechMetricWorkerIntegrationTest(unittest.TestCase):
         self.assertEqual(corpus["passed_count"], 1)
         self.assertEqual(corpus["error_count"], 1)
         self.assertEqual(corpus["error_sample_ids"], ["7"])
+
+    def test_utmos_batch_failure_falls_back_to_attributable_per_file_scores(self) -> None:
+        model = Mock()
+
+        def predict(**kwargs):
+            if "input_dir" in kwargs:
+                raise RuntimeError("batch failed")
+            return 3.0 if Path(kwargs["input_path"]).stem.startswith("000000") else 4.0
+
+        model.predict.side_effect = predict
+        utmosv2 = types.ModuleType("utmosv2")
+        utmosv2.create_model = Mock(return_value=model)
+        with patch.dict(sys.modules, {"utmosv2": utmosv2}):
+            result = run_utmosv2(_utmos_payload())
+
+        self.assertEqual(result["sample_metrics"], {"3": {"utmos": 3.0}, "7": {"utmos": 4.0}})
+        self.assertEqual(model.predict.call_count, 3)
 
 
 if __name__ == "__main__":

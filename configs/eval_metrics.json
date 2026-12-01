@@ -125,6 +125,8 @@
       "model_path": null,
       "cache_dir": "{cache:utmosv2}",
       "config_name": "fusion_stage3",
+      "batch_size": 8,
+      "num_workers": 2,
       "sample_rate": 16000,
       "hf_hub_offline": "1",
       "transformers_offline": "1"
@@ -138,7 +140,8 @@
       "sample_rate": 16000,
       "personalized": false,
       "runtime_device": "cpu",
-      "num_threads": 4
+      "workers": 4,
+      "num_threads": 1
     },
     "urgentmos": {
       "backend": null,

@@ -653,17 +653,25 @@ def _compute_external_metrics(
         )
     for backend, candidate_metrics in backend_metrics.items():
         metric_names = [name for name in candidate_metrics if name in selected]
-        for metric_name in metric_names:
+        metric_groups = (
+            [metric_names]
+            if backend == "audioldm_eval" and len(metric_names) > 1
+            else [[metric_name] for metric_name in metric_names]
+        )
+        for grouped_metric_names in metric_groups:
+            metric_name = grouped_metric_names[0]
             if backend == "dedicated-script":
                 result = _run_dedicated_script_metrics(
-                    options, rows, metrics_config, artifact_dir, [metric_name]
+                    options, rows, metrics_config, artifact_dir, grouped_metric_names
                 )
             else:
-                valid_rows = _rows_without_metric_errors(rows, per_sample_rows, metric_name)
+                valid_rows = _rows_without_any_metric_errors(
+                    rows, per_sample_rows, grouped_metric_names
+                )
                 if valid_rows:
                     result = _run_backend_worker(
                         options, valid_rows, dataset_root, metrics_config, work_dir,
-                        artifact_dir, backend, [metric_name]
+                        artifact_dir, backend, grouped_metric_names
                     )
                 else:
                     result = {"sample_metrics": {}, "corpus_metrics": {}, "predictions": {}, "errors": {}}
@@ -1132,6 +1140,25 @@ def _rows_without_metric_errors(
         row
         for ordinal, row in enumerate(rows)
         if metric_name not in errors_by_index.get(str(row.get("row_index", ordinal)), {})
+    ]
+
+
+def _rows_without_any_metric_errors(
+    rows: list[dict],
+    per_sample_rows: list[dict],
+    metric_names: list[str],
+) -> list[dict]:
+    errors_by_index = {
+        str(row["row_index"]): row.get("errors", {})
+        for row in per_sample_rows
+    }
+    return [
+        row
+        for ordinal, row in enumerate(rows)
+        if not any(
+            name in errors_by_index.get(str(row.get("row_index", ordinal)), {})
+            for name in metric_names
+        )
     ]
 
 
@@ -1691,7 +1718,7 @@ def _summary_errors(rows: list[dict], validation_report: dict[str, Any]) -> dict
 
 
 def _higher_is_better(metric_name: str) -> bool | None:
-    lower_is_better = {"wer", "asr_wer", "dwer", "fad", "kl_passt", "nli_contradiction"}
+    lower_is_better = {"wer", "asr_wer", "dwer", "fad", "kad", "kl_passt", "nli_contradiction"}
     if metric_name in lower_is_better:
         return False
     return True

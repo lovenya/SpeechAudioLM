@@ -506,25 +506,27 @@ def run_utmosv2(payload: dict[str, Any]) -> dict[str, Any]:
         seed=checkpoint_seed,
         device=device,
     )
-    records: list[dict[str, Any]] = []
-    errors: dict[str, dict[str, str]] = {}
-    for row in payload["rows"]:
-        row_key = str(row["row_index"])
-        try:
-            score = model.predict(
-                input_path=row["output_file"], device=device,
-                num_workers=int(cfg.get("num_workers", 0)),
-                batch_size=int(cfg.get("batch_size", 1)),
-                predict_dataset=predict_dataset, num_repetitions=num_repetitions,
-                remove_silent_section=remove_silent_section, verbose=False,
-            )
-            records.append({"sample_id": row_key, "utmos": _scalar(score, metric="utmos")})
-        except Exception as exc:
-            errors[row_key] = {"utmos": _metric_error(exc)}
+    prediction_options = {
+        "device": device,
+        "num_workers": int(cfg.get("num_workers", 0)),
+        "batch_size": int(cfg.get("batch_size", 8)),
+        "predict_dataset": predict_dataset,
+        "num_repetitions": num_repetitions,
+        "remove_silent_section": remove_silent_section,
+        "verbose": False,
+    }
+    records, errors = _batched_utmos_records(
+        model,
+        payload,
+        prediction_options=prediction_options,
+    )
 
     sample_metrics: dict[str, dict[str, float]] = {}
     corpus_metrics: dict[str, Any] = {}
     policy_metadata = official_utmosv2_policy() | {
+        "execution_mode": "staged_directory_batch",
+        "batch_size": prediction_options["batch_size"],
+        "num_workers": prediction_options["num_workers"],
         "attempted_count": len(payload["rows"]),
         "passed_count": 0,
         "error_count": len(errors),
@@ -552,7 +554,7 @@ def run_utmosv2(payload: dict[str, Any]) -> dict[str, Any]:
                 "input_count": len(aggregation.records),
                 "mean": aggregation.corpus_mean,
             }
-            policy_metadata = dict(aggregation.metadata) | {
+            policy_metadata = policy_metadata | dict(aggregation.metadata) | {
                 "attempted_count": len(payload["rows"]),
                 "passed_count": len(aggregation.records),
                 "error_count": len(failed_ids),
@@ -566,12 +568,81 @@ def run_utmosv2(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def run_dnsmos(payload: dict[str, Any]) -> dict[str, Any]:
-    import torch
-    import torchaudio
-    import torchmetrics.functional.audio.dnsmos as dnsmos_module
+def _batched_utmos_records(
+    model: Any,
+    payload: dict[str, Any],
+    *,
+    prediction_options: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
+    staging_dir = Path(payload["work_dir"]) / payload["backend"] / "generated"
+    _reset_staging_dir(staging_dir)
+    staged_rows: dict[str, tuple[str, dict[str, Any]]] = {}
+    errors: dict[str, dict[str, str]] = {}
+    for index, row in enumerate(payload["rows"]):
+        row_key = str(row["row_index"])
+        stem = _stage_id(index, row)
+        try:
+            _link_or_copy(Path(row["output_file"]), staging_dir / f"{stem}.wav")
+            staged_rows[stem] = (row_key, row)
+        except Exception as exc:
+            errors[row_key] = {"utmos": _metric_error(exc)}
 
-    from torchmetrics.functional.audio.dnsmos import deep_noise_suppression_mean_opinion_score
+    if not staged_rows:
+        return [], errors
+
+    scores: dict[str, float] = {}
+    batch_error: Exception | None = None
+    try:
+        predictions = model.predict(input_dir=staging_dir, **prediction_options)
+        if not isinstance(predictions, list):
+            raise TypeError(f"UTMOSv2 directory prediction returned {type(predictions).__name__}, expected list")
+        for prediction in predictions:
+            if not isinstance(prediction, dict):
+                raise TypeError("UTMOSv2 directory prediction entries must be objects")
+            file_path = prediction.get("file_path")
+            if not isinstance(file_path, str):
+                raise ValueError("UTMOSv2 directory prediction is missing file_path")
+            stem = Path(file_path).stem
+            if stem not in staged_rows:
+                raise ValueError(f"UTMOSv2 returned an unexpected staged file: {file_path}")
+            if stem in scores:
+                raise ValueError(f"UTMOSv2 returned a duplicate staged file: {file_path}")
+            scores[stem] = _scalar(prediction.get("predicted_mos"), metric="utmos")
+    except Exception as exc:
+        batch_error = exc
+
+    missing_stems = [stem for stem in staged_rows if stem not in scores]
+    if batch_error is not None or missing_stems:
+        # Preserve row-attributable failures. The normal path is one batched
+        # call; individual calls are only a recovery path for failed/missing
+        # batch entries.
+        for stem in missing_stems:
+            row_key, _ = staged_rows[stem]
+            try:
+                score = model.predict(
+                    input_path=staging_dir / f"{stem}.wav",
+                    **prediction_options,
+                )
+                scores[stem] = _scalar(score, metric="utmos")
+            except Exception as exc:
+                detail = exc if batch_error is None else RuntimeError(
+                    f"batch prediction failed ({_metric_error(batch_error)}); "
+                    f"individual recovery failed ({_metric_error(exc)})"
+                )
+                errors[row_key] = {"utmos": _metric_error(detail)}
+
+    records = [
+        {"sample_id": row_key, "utmos": scores[stem]}
+        for stem, (row_key, _) in staged_rows.items()
+        if stem in scores
+    ]
+    return records, errors
+
+
+def run_dnsmos(payload: dict[str, Any]) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    import torchmetrics.functional.audio.dnsmos as dnsmos_module
 
     cfg = payload["metric_configs"].get("dnsmos", {})
     cache_dir = Path(cfg.get("cache_dir") or payload["cache_dir"])
@@ -583,31 +654,29 @@ def run_dnsmos(payload: dict[str, Any]) -> dict[str, Any]:
     if device == "cpu" and str(payload.get("device", "")).startswith("cuda") and cfg.get("use_gpu", False):
         device = payload["device"]
 
-    sample_metrics: dict[str, dict[str, float]] = {}
-    errors: dict[str, dict[str, str]] = {}
-    for row in payload["rows"]:
-        row_key = str(row["row_index"])
-        try:
-            waveform, fs = torchaudio.load(row["output_file"])
-            waveform = waveform.mean(dim=0)
-            scores = deep_noise_suppression_mean_opinion_score(
-                waveform,
-                int(fs),
-                personalized,
-                device=device,
-                num_threads=num_threads,
-            ).detach().cpu().tolist()
-            p808_mos, mos_sig, mos_bak, mos_ovr = [float(value) for value in scores]
-            sample_metrics[row_key] = {
-                "dnsmos": mos_ovr,
-                "dnsmos_p808_mos": p808_mos,
-                "dnsmos_mos_sig": mos_sig,
-                "dnsmos_mos_bak": mos_bak,
-                "dnsmos_mos_ovr": mos_ovr,
-            }
-        except Exception as exc:
-            errors[row_key] = {"dnsmos": _metric_error(exc)}
-    return _result(
+    workers = max(1, int(cfg.get("workers", 1)))
+    if workers == 1:
+        completed = [
+            _dnsmos_row(row, personalized=personalized, device=device, num_threads=num_threads)
+            for row in payload["rows"]
+        ]
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dnsmos") as executor:
+            completed = list(
+                executor.map(
+                    lambda row: _dnsmos_row(
+                        row,
+                        personalized=personalized,
+                        device=device,
+                        num_threads=num_threads,
+                    ),
+                    payload["rows"],
+                )
+            )
+
+    sample_metrics = {row_key: metrics for row_key, metrics, error in completed if error is None}
+    errors = {row_key: {"dnsmos": error} for row_key, _, error in completed if error is not None}
+    result = _result(
         payload,
         sample_metrics=sample_metrics,
         corpus_metrics={},
@@ -615,6 +684,46 @@ def run_dnsmos(payload: dict[str, Any]) -> dict[str, Any]:
         errors=errors,
         packages=["torchmetrics", "torch", "torchaudio", "onnxruntime", "librosa", "requests"],
     )
+    result["metric_backends"]["dnsmos"]["policy_metadata"] = {
+        "execution_mode": "thread_pool" if workers > 1 else "sequential",
+        "workers": workers,
+        "onnx_threads_per_worker": num_threads,
+        "runtime_device": device,
+    }
+    return result
+
+
+def _dnsmos_row(
+    row: dict[str, Any],
+    *,
+    personalized: bool,
+    device: str,
+    num_threads: int | None,
+) -> tuple[str, dict[str, float], str | None]:
+    import torchaudio
+    from torchmetrics.functional.audio.dnsmos import deep_noise_suppression_mean_opinion_score
+
+    row_key = str(row["row_index"])
+    try:
+        waveform, fs = torchaudio.load(row["output_file"])
+        waveform = waveform.mean(dim=0)
+        scores = deep_noise_suppression_mean_opinion_score(
+            waveform,
+            int(fs),
+            personalized,
+            device=device,
+            num_threads=num_threads,
+        ).detach().cpu().tolist()
+        p808_mos, mos_sig, mos_bak, mos_ovr = [float(value) for value in scores]
+        return row_key, {
+            "dnsmos": mos_ovr,
+            "dnsmos_p808_mos": p808_mos,
+            "dnsmos_mos_sig": mos_sig,
+            "dnsmos_mos_bak": mos_bak,
+            "dnsmos_mos_ovr": mos_ovr,
+        }, None
+    except Exception as exc:
+        return row_key, {}, _metric_error(exc)
 
 def run_audioldm_eval(payload: dict[str, Any]) -> dict[str, Any]:
     _disable_numba_function_cache()
@@ -627,19 +736,30 @@ def run_audioldm_eval(payload: dict[str, Any]) -> dict[str, Any]:
         kwargs.setdefault("weights_only", False)
         return original_torch_load(*args, **kwargs)
 
-    metric = payload["metrics"][0]
+    metrics = list(payload["metrics"])
+    unsupported = sorted(set(metrics) - {"fad", "inception_score"})
+    if unsupported:
+        raise ValueError(f"Unsupported AudioLDM Eval metrics: {', '.join(unsupported)}")
+    metric = metrics[0]
     cfg = payload["metric_configs"].get(metric, {})
     runtime_home = Path(cfg.get("runtime_home") or Path(cfg.get("cache_dir") or payload["cache_dir"]).parent / "runtime_home")
     runtime_home.mkdir(parents=True, exist_ok=True)
     generated_dir, reference_dir, valid_rows, errors = _stage_valid_audio_pairs(
         payload, reference_field="audio_file", metric=metric
     )
+    if len(metrics) > 1:
+        for metric_errors in errors.values():
+            message = metric_errors[metric]
+            for metric_name in metrics[1:]:
+                metric_errors[metric_name] = message
     minimum_size = int(cfg.get("minimum_valid_corpus_size", 2))
     if len(valid_rows) < minimum_size:
-        _mark_metric_constraint_errors(
-            payload, errors, metric,
-            f"valid paired corpus has {len(valid_rows)} samples; backend requires at least {minimum_size}",
+        message = (
+            f"valid paired corpus has {len(valid_rows)} samples; "
+            f"backend requires at least {minimum_size}"
         )
+        for metric_name in metrics:
+            _mark_metric_constraint_errors(payload, errors, metric_name, message)
         return _result(
             payload, sample_metrics={}, corpus_metrics={}, predictions={}, errors=errors,
             packages=["audioldm_eval", "torch", "numpy"],
@@ -671,11 +791,12 @@ def run_audioldm_eval(payload: dict[str, Any]) -> dict[str, Any]:
         "error_sample_ids": failed_ids,
         "input_count": len(valid_rows),
     }
-    try:
-        corpus_metrics = _audioldm_corpus_metrics(metric, raw, common)
-    except ValueError as exc:
-        _mark_metric_constraint_errors(payload, errors, metric, str(exc))
-        corpus_metrics = {}
+    corpus_metrics = {}
+    for metric_name in metrics:
+        try:
+            corpus_metrics.update(_audioldm_corpus_metrics(metric_name, raw, common))
+        except ValueError as exc:
+            _mark_metric_constraint_errors(payload, errors, metric_name, str(exc))
     return _result(
         payload, sample_metrics={}, corpus_metrics=corpus_metrics, predictions={}, errors=errors,
         packages=["audioldm_eval", "torch", "numpy"],
