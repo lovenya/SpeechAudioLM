@@ -62,3 +62,19 @@ generated/
 samples/
 runs/
 hf_cache/
+
+# Private agent material, research notes, and machine-specific launchers.
+/codex/
+/.agents/
+/.codex/
+/docs/local/
+/scripts/slurm/
+*chat*.txt
+*CHAT*.txt
+*TRANSCRIPT*.txt
+*.py[cod]
+/.venvs/
+/RESULTS_STRUCTURE_DESIGN.md
+/docs/agent_doc_map.md
+/docs/setup_details/
+/tests/test_submission_script_shape.py
