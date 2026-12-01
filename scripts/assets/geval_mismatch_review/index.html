@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>SpeechAudioLM · G-Eval review</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="review_data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="masthead"><span class="mark">S / A</span><div><span class="eyebrow">SpeechAudioLM · Research review</span><h1>Listen. Compare. Question the judge.</h1></div><span class="badge">120 pairs · 2 directions</span></div>
+    <p class="intro">Compare the original pairing with a substituted output. Every score, explanation, and prompt comes from the saved G-Eval Audio v6 evaluation.</p>
+  </header>
+  <main>
+    <section class="toolbar" aria-label="Review controls">
+      <div class="directions" role="group" aria-label="Direction"><button id="a2s" class="active" aria-pressed="true">A2S · Audio → Speech</button><button id="s2a" aria-pressed="false">S2A · Speech → Audio</button></div>
+      <div class="controls">
+        <label class="field">Find a sample<input id="search" type="search" placeholder="ID, caption, or transcript"></label>
+        <label class="field">Show<select id="filter"><option value="all">All comparisons</option><option value="flagged">My flagged comparisons</option><option value="annotated">With my notes or judgments</option><option value="reversal">Mismatch total ≥ matched total</option></select></label>
+        <label class="check"><input id="hide-judge" type="checkbox">Hide judge scores & feedback</label>
+        <label class="check"><input id="show-text" type="checkbox">Show captions & transcripts</label>
+      </div>
+    </section>
+    <section class="reviewer-bar" aria-label="Reviewer and exports">
+      <label class="field">Reviewer name<input id="reviewer" placeholder="Your name or initials" maxlength="80"></label>
+      <div><button id="export-json">Download my review · JSON</button><button id="export-csv">CSV</button><button id="import-review">Restore JSON review</button><input type="file" id="import-file" accept=".json,application/json" hidden></div>
+      <span id="save-status" role="status" aria-live="polite"></span>
+      <p class="small">Notes are local to this browser and reviewer name. Download them to share or back them up; nothing is sent automatically.</p>
+    </section>
+    <nav class="navigation" aria-label="Sample navigation"><button id="previous">← Previous</button><label class="field grow">Comparison<select id="case-picker"></select></label><span id="position"></span><button id="next">Next →</button></nav>
+    <div id="case-view"></div>
+    <details class="about"><summary>About this experiment and bundle</summary>
+      <p>These are 120 manually confirmed mismatches from the filtered clean-v2 test set, reviewed in both directions (240 comparisons). “Matched” is the original paired dataset output; “mismatched” is another sample’s output. Neither is a newly generated model output.</p>
+      <p>A2S uses the original environmental audio as input and compares original versus donor speech. S2A uses the original speech as input and compares original versus donor environmental audio. Caption/transcript text is provided for reviewers; the audio judge did not receive that text.</p>
+      <p>All five criteria have equal weight. The total is their mean on a 1–5 scale. There is no separate total-score explanation or binary verdict in the saved results. The written feedback is the judge’s explanation, not a record of its internal reasoning.</p>
+      <p>Quality and modality criteria assess the output itself; a mismatched clip can still sound good and use the correct modality. Matched scores were used when filtering clean-v2, so this selected-subset comparison is not independent validation of the metric.</p>
+      <p>Hiding scores helps you listen before seeing the judge’s opinion; pair labels remain visible. This page is a review aid, not a randomized blind study.</p>
+      <p><a href="criterion_scores.csv" download>All criterion scores and feedback · CSV</a> · <a href="review_data.json" download>Website data · JSON</a> · <a href="provenance.json" download>Source provenance</a> · <a href="validation.json" download>Bundle validation</a> · <a href="README.txt">Bundle guide</a></p>
+    </details>
+  </main>
+  <footer>SpeechAudioLM / G-Eval Audio plausibility v6 / Research inspection</footer>
+  <noscript>Enable JavaScript to open the review interface. The scores and feedback are also available in criterion_scores.csv.</noscript>
+</body>
+</html>

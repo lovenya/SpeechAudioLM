@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "experiment_id": "geval_audio_strong_negatives_clean_v2_test_v1",
+  "dataset": "ttas",
+  "dataset_version": "geval_audio_v6_clean_v2",
+  "split": "test",
+  "seed": 1337,
+  "confirmed_mismatch_pair_count": 120,
+  "inputs": {
+    "a2s_filtered_manifest": "data/manifests/clean_v2/a2s/ttas_test.jsonl",
+    "s2a_filtered_manifest": "data/manifests/clean_v2/s2a/ttas_test.jsonl",
+    "audio_class_manifest": "data/manifests/audio_classes/ttas_test_panns_cnn14_classes.jsonl",
+    "audio_class_config": "configs/audio_tag_class_pooling.json"
+  },
+  "eligibility": {
+    "require_membership_in_both_filtered_directions": true,
+    "require_nonweak_audio_class": true,
+    "require_primary_class_to_equal_strongest_class": true,
+    "require_caption_speech_grounding_term": true,
+    "excluded_primary_audio_classes": [
+      "unknown",
+      "human_voice_vocal",
+      "noise_silence_static",
+      "nature_ambient"
+    ]
+  },
+  "scene_families": {
+    "transport": [
+      "road_vehicle_traffic",
+      "rail_transport",
+      "aircraft",
+      "water_vehicle"
+    ],
+    "animals": [
+      "domestic_pets",
+      "birds",
+      "other_animals_insects_farm"
+    ],
+    "household_office": [
+      "indoor_household",
+      "office_typing_clock"
+    ],
+    "nature_weather": [
+      "rain_thunder_weather",
+      "water_nature"
+    ],
+    "hazard_industrial": [
+      "emergency_siren",
+      "weapon_explosion_fireworks",
+      "tools_machinery_construction"
+    ],
+    "music_alerts": [
+      "music_party",
+      "bells_alarms_phones"
+    ]
+  },
+  "candidate_family_pairs": [
+    ["transport", "animals"],
+    ["transport", "household_office"],
+    ["transport", "music_alerts"],
+    ["animals", "household_office"],
+    ["animals", "hazard_industrial"],
+    ["household_office", "nature_weather"],
+    ["household_office", "hazard_industrial"],
+    ["nature_weather", "music_alerts"],
+    ["hazard_industrial", "music_alerts"]
+  ],
+  "matching": {
+    "require_different_primary_audio_class": true,
+    "require_zero_cross_grounding_term_overlap": true,
+    "require_zero_retained_audio_tag_overlap": true,
+    "require_same_speaker_gender": true,
+    "prefer_same_speaker_emotion": true,
+    "maximum_speech_word_count_difference": 8,
+    "do_not_reuse_donors": true,
+    "keep_anchor_and_donor_sets_disjoint": true
+  },
+  "note": "The 120 deterministic class-disjoint pairs were manually confirmed as suitable mismatches. The output mapping deliberately contains only the paired IDs and their source captions/transcripts."
+}
