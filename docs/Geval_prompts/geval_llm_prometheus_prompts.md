@@ -2,7 +2,7 @@
 
 Status: current human-readable rubric and scoring protocol for Prometheus G-Eval.
 Keep this separate from schema docs: this file explains what the judge is asked
-to score, while `docs/geval_schema_refactor_plan.md` explains how outputs are
+to score, while [schema notes](../nli_geval_schema_refactor.md) explains how outputs are
 stored.
 
 ## 1. Evaluation Problem

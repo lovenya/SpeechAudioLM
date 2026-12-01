@@ -78,3 +78,8 @@ hf_cache/
 /docs/agent_doc_map.md
 /docs/setup_details/
 /tests/test_submission_script_shape.py
+
+# Public workflow contracts; detailed cluster setup receipts remain local.
+!/docs/METRICS.md
+!/docs/SETUP.md
+/data/manifests/geval_audio_strong_negatives/

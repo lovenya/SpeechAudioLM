@@ -14,14 +14,15 @@ input/output shape, artifacts, and runner behavior.
 Metrics in scope:
 
 - `nli_contradiction`
-- `g_eval_prometheus_plausibility`
-- `g_eval_prometheus_reference`
+- `geval_text_plausibility`
+- `geval_text_reference`
 
 The stale `g_eval_reference_free` metric is unsupported and removed.
 
-The current G-Eval implementation is LLM-judge based, using Prometheus 8x7B v2.0.
-Future audio-judge work should use a distinct `geval_lalm_*` naming family so it
-is not confused with these text-boundary LLM judge metrics.
+These text-boundary G-Eval metrics use Prometheus 8x7B v2.0. Audio judging is
+implemented separately as `geval_audio_plausibility` and `geval_audio_reference`.
+See [metric semantics and coverage](METRICS.md) for the current public contract;
+the notes below record the schema design rationale.
 
 ## Shared Boundary Rule
 
@@ -142,8 +143,8 @@ Target compact row:
 
 Metrics in scope:
 
-- `g_eval_prometheus_plausibility`
-- `g_eval_prometheus_reference`
+- `geval_text_plausibility`
+- `geval_text_reference`
 
 Out of scope for the schema cleanup:
 
@@ -169,7 +170,7 @@ schema_version, row_index, sample_id, metric_id, status, input, output, error
 - `input.generated` records `stage_output_text`.
 - `input.reference` is empty for plausibility.
 - `input.reference.reference_anchors` is required for
-  `g_eval_prometheus_reference`.
+  `geval_text_reference`.
 - Criterion scores use integer range `1..5`.
 - `output.score` is the weighted final score, with range `1.0..5.0` when all
   required criteria are scored.

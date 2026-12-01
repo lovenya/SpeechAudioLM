@@ -28,14 +28,19 @@ def select_metrics(
     task_metric_map: dict,
 ) -> MetricSelection:
     task_config = _resolve_task_config(task, task_metric_map)
-    allowed = _metric_list(task_config, "allowed_metrics", task)
+    allowed = task_config.get("allowed_metrics", [])
+    if not isinstance(allowed, list) or not all(isinstance(item, str) for item in allowed):
+        raise EvaluationError(f"Invalid allowed_metrics list for task {task!r}.")
     if metrics_arg is None:
         raise EvaluationError('Specify one or more metric names, or use "all".')
     if metrics_arg.strip().lower() == "all":
         metric_names = list(allowed)
     else:
-        metric_names = _parse_metric_arg(metrics_arg)
-    _validate_known_metrics(metric_names)
+        metric_names = [item.strip() for item in metrics_arg.split(",") if item.strip()]
+    unknown = sorted(set(metric_names) - known_metric_names())
+    if unknown:
+        known = ", ".join(sorted(known_metric_names()))
+        raise EvaluationError(f"Unknown metrics {unknown}. Known metrics: {known}")
     invalid = [name for name in metric_names if name not in allowed]
     if invalid:
         raise EvaluationError(_invalid_metric_message(task, invalid))
@@ -62,24 +67,6 @@ def _resolve_task_config(task: str, task_metric_map: dict) -> dict:
         merged.update({key: value for key, value in config.items() if key != "alias_of"})
         return merged
     return config
-
-
-def _metric_list(task_config: dict, key: str, task: str) -> list[str]:
-    metrics = task_config.get(key, [])
-    if not isinstance(metrics, list) or not all(isinstance(item, str) for item in metrics):
-        raise EvaluationError(f"Invalid {key} list for task {task!r}.")
-    return metrics
-
-
-def _parse_metric_arg(value: str) -> list[str]:
-    return [item.strip() for item in value.split(",") if item.strip()]
-
-
-def _validate_known_metrics(metric_names: list[str]) -> None:
-    unknown = sorted(set(metric_names) - known_metric_names())
-    if unknown:
-        known = ", ".join(sorted(known_metric_names()))
-        raise EvaluationError(f"Unknown metrics {unknown}. Known metrics: {known}")
 
 
 def _invalid_metric_message(task: str, invalid: list[str]) -> str:
